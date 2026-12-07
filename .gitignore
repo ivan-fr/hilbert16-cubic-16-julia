@@ -1,0 +1,14 @@
+# Proprietary local discovery engines & private experiments (NEVER publish)
+rust/
+engine/
+private/
+search/
+scratch/
+*.local.*
+
+# Local Julia / build / artifact outputs
+Manifest.toml
+tubes_*.json
+ci_tubes/
+*.log
+.DS_Store
