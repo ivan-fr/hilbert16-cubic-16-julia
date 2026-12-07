@@ -608,6 +608,24 @@ function eval_jac_arb(sys::CubicSystem, x::Arb, y::Arb)
     return (j00, j01, j10, j11)
 end
 
+"""
+Rigorous Mean-Value (centered-form) enclosure of f(x, y):
+    f(B) subset f(m) + Df(B) * (B - m),   m = mid(B).
+Eliminates monomial cancellation wrapping near the equilibria (+1, 0) and (-1, 0).
+"""
+function eval_rhs_centered_arb(sys::CubicSystem, x::Arb, y::Arb)
+    mx = arb_mid_arb(x)
+    my = arb_mid_arb(y)
+    fm = eval_rhs_arb(sys, mx, my)
+    J  = eval_jac_arb(sys, x, y)
+    dx = x - mx
+    dy = y - my
+    return (
+        fm[1] + J[1] * dx + J[2] * dy,
+        fm[2] + J[3] * dx + J[4] * dy,
+    )
+end
+
 function taylor_jet_arb(sys::CubicSystem, x0::Arb, y0::Arb, order::Int, need_jac::Bool)
     prec = sys.prec
     cx = [Arb(0; prec = prec) for _ in 1:(order + 1)]
@@ -737,11 +755,11 @@ Certifies X0 + [0, ubound(h_arb)] * F(B) subset int(B) using strict Arblib.conta
 function find_apriori_state(sys::CubicSystem, X0::NTuple{2, Arb}, h_arb::Arb)
     prec = sys.prec
     h_span = arb_from_interval_arf(Arf(0; prec = prec), arb_ubound_arf(h_arb), prec)
-    f0 = eval_rhs_arb(sys, X0[1], X0[2])
+    f0 = eval_rhs_centered_arb(sys, X0[1], X0[2])
     B = (X0[1] + h_span * f0[1], X0[2] + h_span * f0[2])
     B = arb_box_inflate(B, 0.06, 1e-13)
     for it in 1:8
-        fB = eval_rhs_arb(sys, B[1], B[2])
+        fB = eval_rhs_centered_arb(sys, B[1], B[2])
         X_new = (X0[1] + h_span * fB[1], X0[2] + h_span * fB[2])
         if arb_contains_interior(B[1], X_new[1]) && arb_contains_interior(B[2], X_new[2])
             return B
@@ -1102,7 +1120,7 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
                 sys, Bk, B_h_seg, box_order, step_cap, box_tol, box_tol
             )
             push!(V_boxes, Vk_arb)
-            push!(f_end_boxes, eval_rhs_arb(sys, X_end_k[1], X_end_k[2]))
+            push!(f_end_boxes, eval_rhs_centered_arb(sys, X_end_k[1], X_end_k[2]))
             append!(all_tubes, tubes_k)
             mu_arb = mu_arb * det_k
         end
@@ -1194,7 +1212,7 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
 
     # Step 3: Rigorous transversality & minimal-period certification
     B0 = (certified.B_u[1], certified.B_u[2])
-    f0_box = eval_rhs_arb(sys, B0[1], B0[2])
+    f0_box = eval_rhs_centered_arb(sys, B0[1], B0[2])
     trans0 = pn_arb[1] * f0_box[1] + pn_arb[2] * f0_box[2]
     trans_sign = if Arblib.ispositive(trans0)
         1
@@ -1210,7 +1228,7 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
     # Maximal monotonic departure prefix [1, m_dep]
     m_dep = 0
     while m_dep < n_tubes
-        ft = eval_rhs_arb(sys, tubes[m_dep + 1][1], tubes[m_dep + 1][2])
+        ft = eval_rhs_centered_arb(sys, tubes[m_dep + 1][1], tubes[m_dep + 1][2])
         tr = pn_arb[1] * ft[1] + pn_arb[2] * ft[2]
         ok = (trans_sign > 0) ? Arblib.ispositive(tr) : Arblib.isnegative(tr)
         !ok && break
@@ -1220,7 +1238,7 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
     # Maximal monotonic arrival suffix [m_arr, n_tubes]
     m_arr = n_tubes + 1
     while m_arr > m_dep + 1
-        ft = eval_rhs_arb(sys, tubes[m_arr - 1][1], tubes[m_arr - 1][2])
+        ft = eval_rhs_centered_arb(sys, tubes[m_arr - 1][1], tubes[m_arr - 1][2])
         tr = pn_arb[1] * ft[1] + pn_arb[2] * ft[2]
         ok = (trans_sign > 0) ? Arblib.ispositive(tr) : Arblib.isnegative(tr)
         !ok && break
