@@ -44,9 +44,7 @@ end
 end
 
 @inline function arb_mid_arb(x::Arb)
-    m = Arb(prec = precision(x))
-    Arblib.get_mid_arb!(m, x)
-    return m
+    return Arb(Arblib.midref(x); prec = precision(x))
 end
 
 @inline function arb_mid_f64(x::Arb)
@@ -91,9 +89,7 @@ end
 end
 
 @inline function arb_union(a::Arb, b::Arb)
-    res = Arb(prec = max(precision(a), precision(b)))
-    Arblib.union!(res, a, b)
-    return res
+    return Arblib.union(a, b)
 end
 
 function arb_inflate(x::Arb, rel_pad::Float64, abs_pad::Float64)
