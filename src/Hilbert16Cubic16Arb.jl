@@ -26,37 +26,27 @@ const EXPECTED_CYCLE_LABELS = [
 # =============================================================================
 
 @inline function arb_lbound_arf(x::Arb)
-    r = Arf(prec = precision(x))
-    Arblib.get_lbound_arf!(r, x)
-    return r
+    return lbound(Arf, x)
 end
 
 @inline function arb_ubound_arf(x::Arb)
-    r = Arf(prec = precision(x))
-    Arblib.get_ubound_arf!(r, x)
-    return r
+    return ubound(Arf, x)
 end
 
 @inline function arb_abs_ubound_arf(x::Arb)
-    r = Arf(prec = precision(x))
-    Arblib.get_abs_ubound_arf!(r, x)
-    return r
+    return abs_ubound(Arf, x)
 end
 
 @inline function arb_mid_arb(x::Arb)
-    return Arb(Arblib.midref(x); prec = precision(x))
+    return midpoint(Arb, x)
 end
 
 @inline function arb_mid_f64(x::Arb)
-    m = arb_mid_arb(x)
-    u = Arf(prec = 53)
-    Arblib.get_ubound_arf!(u, m)
-    return Float64(u)
+    return Float64(midpoint(Arf, x))
 end
 
 @inline function arb_abs_ubound_f64(x::Arb)
-    u = Arf(prec = 53)
-    Arblib.get_abs_ubound_arf!(u, x)
+    u = abs_ubound(Arf, x)
     val = Float64(u)
     return isfinite(val) ? nextfloat(val) : Inf
 end
@@ -72,12 +62,8 @@ function arb_to_f64_bounds(x::Arb)
     p = precision(x)
     lo_exact = arb_lbound_arf(x)
     hi_exact = arb_ubound_arf(x)
-    lo53 = Arf(prec = 53)
-    hi53 = Arf(prec = 53)
-    Arblib.get_lbound_arf!(lo53, x)
-    Arblib.get_ubound_arf!(hi53, x)
-    lo_f64 = prevfloat(Float64(lo53))
-    hi_f64 = nextfloat(Float64(hi53))
+    lo_f64 = prevfloat(Float64(lo_exact))
+    hi_f64 = nextfloat(Float64(hi_exact))
     @assert isfinite(lo_f64) && isfinite(hi_f64) "Non-finite Float64 enclosure bound"
     @assert Arf(lo_f64; prec = p) <= lo_exact "Lower bound soundness check failed"
     @assert Arf(hi_f64; prec = p) >= hi_exact "Upper bound soundness check failed"
@@ -112,7 +98,11 @@ end
 end
 
 @inline function arb_disjoint_2d(b1::NTuple{2, Arb}, b2::NTuple{2, Arb})
-    return !Arblib.overlaps(b1[1], b2[1]) || !Arblib.overlaps(b1[2], b2[2])
+    return iszero(Arblib.overlaps(b1[1], b2[1])) || iszero(Arblib.overlaps(b1[2], b2[2]))
+end
+
+@inline function arb_contains_interior(outer::Arb, inner::Arb)
+    return !iszero(Arblib.contains_interior(outer, inner))
 end
 
 @inline function mat2_mul_arb(A::NTuple{4, Arb}, B::NTuple{4, Arb})
@@ -133,7 +123,7 @@ end
 
 function mat2_inv_arb(Q::NTuple{4, Arb})
     det = Q[1] * Q[4] - Q[2] * Q[3]
-    if Arblib.contains_zero(det)
+    if !iszero(Arblib.contains_zero(det))
         error("Singular 2x2 Lohner QR frame matrix")
     end
     inv_det = Arb(1; prec = precision(det)) / det
@@ -753,7 +743,7 @@ function find_apriori_state(sys::CubicSystem, X0::NTuple{2, Arb}, h_arb::Arb)
     for it in 1:8
         fB = eval_rhs_arb(sys, B[1], B[2])
         X_new = (X0[1] + h_span * fB[1], X0[2] + h_span * fB[2])
-        if Arblib.contains_interior(B[1], X_new[1]) && Arblib.contains_interior(B[2], X_new[2])
+        if arb_contains_interior(B[1], X_new[1]) && arb_contains_interior(B[2], X_new[2])
             return B
         end
         pad = (it == 1) ? 0.15 : 0.45
@@ -775,10 +765,10 @@ function find_apriori_var(sys::CubicSystem, B_state::NTuple{2, Arb}, h_arb::Arb)
     for it in 1:8
         prod = mat2_mul_arb(JB, BV)
         V_new = ntuple(i -> I2[i] + h_span * prod[i], 4)
-        if Arblib.contains_interior(BV[1], V_new[1]) &&
-           Arblib.contains_interior(BV[2], V_new[2]) &&
-           Arblib.contains_interior(BV[3], V_new[3]) &&
-           Arblib.contains_interior(BV[4], V_new[4])
+        if arb_contains_interior(BV[1], V_new[1]) &&
+           arb_contains_interior(BV[2], V_new[2]) &&
+           arb_contains_interior(BV[3], V_new[3]) &&
+           arb_contains_interior(BV[4], V_new[4])
             return BV
         end
         pad = (it == 1) ? 0.20 : 0.55
