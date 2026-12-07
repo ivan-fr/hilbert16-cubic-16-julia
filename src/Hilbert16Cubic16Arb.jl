@@ -910,7 +910,7 @@ function integrate_segment_point_arb(sys::CubicSystem, x0::NTuple{2, Arb}, h_seg
     return X
 end
 
-function integrate_segment_lohner_arb(sys::CubicSystem, X0_box::NTuple{2, Arb}, h_seg_arb::Arb, order::Int, max_step::Float64, rem_state_tol::Float64, rem_var_tol::Float64)
+function integrate_segment_lohner_arb(sys::CubicSystem, X0_box::NTuple{2, Arb}, h_seg_arb::Arb, order::Int, max_step::Float64, rem_state_tol::Float64, rem_var_tol::Float64; max_box_diam::Float64 = Inf)
     prec = sys.prec
     TICKS = Int64(1) << 40
     h_seg_hi = max(arb_abs_ubound_f64(h_seg_arb), 1e-12)
@@ -939,7 +939,8 @@ function integrate_segment_lohner_arb(sys::CubicSystem, X0_box::NTuple{2, Arb}, 
             res = rigorous_lohner_step(sys, m, X_box, h_arb, order)
             if res !== nothing
                 Ym, A_box, B_box, rem_s, rem_v = res
-                if (rem_s <= rem_state_tol && rem_v <= rem_var_tol) || step_t == 1
+                box_diam = isfinite(max_box_diam) ? max(arb_width_f64(B_box[1]), arb_width_f64(B_box[2])) : 0.0
+                if (rem_s <= rem_state_tol && rem_v <= rem_var_tol && box_diam <= max_box_diam) || step_t == 1
                     AQ = mat2_mul_arb(A_box, Q)
                     m_next = (arb_mid_arb(Ym[1]), arb_mid_arb(Ym[2]))
                     e_m = (Ym[1] - m_next[1], Ym[2] - m_next[2])
@@ -960,13 +961,17 @@ function integrate_segment_lohner_arb(sys::CubicSystem, X0_box::NTuple{2, Arb}, 
                     pos += step_t
 
                     ratio = max(rem_s / max(rem_state_tol, 1e-300), rem_v / max(rem_var_tol, 1e-300))
-                    if ratio > 0.0
-                        fac = clamp((0.35 / ratio)^inv_ord, 0.5, 1.8)
-                        dticks = max(Int64(1), min(max_ticks_cap, floor(Int64, step_t * fac)))
-                    else
-                        dticks = min(max_ticks_cap, floor(Int64, step_t * 1.5))
+                    fac = ratio > 0.0 ? clamp((0.35 / ratio)^inv_ord, 0.5, 1.8) : 1.5
+                    if isfinite(max_box_diam) && box_diam > 0.0
+                        fac = min(fac, clamp(0.85 * max_box_diam / box_diam, 0.5, 1.5))
                     end
+                    dticks = max(Int64(1), min(max_ticks_cap, floor(Int64, step_t * fac)))
                     break
+                elseif box_diam > max_box_diam
+                    fac = clamp(0.75 * max_box_diam / box_diam, 0.25, 0.75)
+                    step_t = max(Int64(1), floor(Int64, step_t * fac))
+                    dticks = min(dticks, step_t)
+                    continue
                 else
                     ratio = max(rem_s / max(rem_state_tol, 1e-300), rem_v / max(rem_var_tol, 1e-300))
                     fac = clamp((0.25 / ratio)^inv_ord, 0.25, 0.75)
@@ -1037,6 +1042,7 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
     R_arb = [Arb(R_bf[i, j]; prec = prec) for i in 1:dim, j in 1:dim]
 
     # Step 2: Tolerance & step-cap tiers (keep step_cap tight so 2D tubes are strictly disjoint!)
+    box_diam_cap = Inf
     if R_norm > 1e26
         step_cap = min(0.12, T_approx / (M * 8.0))
         tiers = [
@@ -1052,8 +1058,9 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
             (pt_ord + 4, min(1e-20, 1e-46 / R_norm), box_ord + 4, min(1e-11, 1e-13 / R_norm)),
         ]
     else
-        # Outer cycles: tight step_cap = 0.035 guarantees crisp 2D tube separation for 120/120 pairs
+        # Outer cycles: cap spatial tube diameter <= 0.008 so all 2D tubes have crisp separation
         step_cap = 0.035
+        box_diam_cap = 0.008
         tiers = [
             (20, min(1e-20, 1e-20 / max(R_norm, 1.0)), 16, min(1e-12, 1e-10 / max(R_norm, 1.0))),
             (24, min(1e-24, 1e-24 / max(R_norm, 1.0)), 20, min(1e-15, 1e-13 / max(R_norm, 1.0))),
@@ -1117,7 +1124,8 @@ function verify_cycle(witness_path::AbstractString, cycle_label::AbstractString)
         for k in 1:M
             Bk = (B_u[2 * k - 1], B_u[2 * k])
             X_end_k, Vk_arb, det_k, tubes_k = integrate_segment_lohner_arb(
-                sys, Bk, B_h_seg, box_order, step_cap, box_tol, box_tol
+                sys, Bk, B_h_seg, box_order, step_cap, box_tol, box_tol;
+                max_box_diam = box_diam_cap,
             )
             push!(V_boxes, Vk_arb)
             push!(f_end_boxes, eval_rhs_centered_arb(sys, X_end_k[1], X_end_k[2]))
